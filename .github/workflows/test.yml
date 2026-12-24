@@ -1,0 +1,47 @@
+name: Taschenmesser
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: xcode-27
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and unit-test in parallel
+        run: |
+          swift --version; sw_vers; csrutil status
+          swift test --scratch-path .build/test > test.log 2>&1 & tests=$!
+          built=0; ./build.sh --install || built=$?
+          tested=0; wait $tests || tested=$?
+          tail -15 test.log
+          exit $((built + tested))
+      - name: End-to-end test
+        run: Tests/e2e/run.sh
+      - name: No networking symbols
+        if: always()
+        run: |
+          ! nm -u build/Taschenmesser.app/Contents/MacOS/Taschenmesser | grep -Ei 'URLSession|URLConnection|CFNetwork|CFSocket|CFStream|_nw_|_socket$|_connect$|getaddrinfo'
+      - name: Signing certificate keeps the app's identity across builds
+        if: always()
+        run: |
+          security create-keychain -p x "$RUNNER_TEMP/t.keychain"
+          security default-keychain -s "$RUNNER_TEMP/t.keychain"
+          security list-keychains -s "$RUNNER_TEMP/t.keychain"
+          security unlock-keychain -p x "$RUNNER_TEMP/t.keychain"
+          ./make-signing-cert.sh
+          security set-key-partition-list -S apple-tool:,apple: -s -k x "$RUNNER_TEMP/t.keychain" >/dev/null
+          ./build.sh; codesign -d -r- build/Taschenmesser.app 2>/dev/null | tee one
+          echo '// changed' >> Sources/Taschenmesser/main.swift
+          ./build.sh; codesign -d -r- build/Taschenmesser.app 2>/dev/null | tee two
+          grep -q 'certificate' one && cmp one two
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: build/e2e/*.png
+          retention-days: 3
