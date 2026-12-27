@@ -4,6 +4,7 @@ import TaschenmesserCore
 final class ScrollTap {
     var onScroll: (ScrollInput) -> Void = { _ in }
     private let rules = Rules()
+    private let tally = Tally()
     private var worker: Worker?
 
     func apply(isActive: Bool, rules newRules: [String: ScrollRule]) {
@@ -12,10 +13,21 @@ final class ScrollTap {
             worker?.stop()
             worker = nil
         } else if worker == nil {
-            worker = Worker(rules: rules) { [weak self] source in
+            worker = Worker(rules: rules, tally: tally) { [weak self] source in
                 Task { @MainActor in self?.onScroll(source) }
             }
         }
+    }
+
+    func noteActivity() {
+        tally.takeSummaries().forEach { ActivityLog.shared.note($0, tool: .scrolling) }
+    }
+
+    private nonisolated final class Tally: @unchecked Sendable {
+        private let lock = NSLock()
+        private var tally = ScrollTally()
+        func add(_ name: String) { lock.withLock { tally.add(name) } }
+        func takeSummaries() -> [String] { lock.withLock { tally.takeSummaries() } }
     }
 
     private nonisolated final class Rules: @unchecked Sendable {
@@ -27,6 +39,8 @@ final class ScrollTap {
 
     private nonisolated final class Worker: @unchecked Sendable {
         private let rules: Rules
+        private let tally: Tally
+        private var names: [ScrollOrigin: String] = [:]
         private let onScroll: @Sendable (ScrollInput) -> Void
         private var tap: CFMachPort!
         private var runLoop: CFRunLoop!
@@ -34,8 +48,9 @@ final class ScrollTap {
         private var swipes = SwipeMemory()
         private var reports = ReportLimiter()
 
-        init?(rules: Rules, onScroll: @escaping @Sendable (ScrollInput) -> Void) {
+        init?(rules: Rules, tally: Tally, onScroll: @escaping @Sendable (ScrollInput) -> Void) {
             self.rules = rules
+            self.tally = tally
             self.onScroll = onScroll
             finder = ScrollInputFinder(onLateFind: onScroll)
             guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .defaultTap,
@@ -79,7 +94,7 @@ final class ScrollTap {
             let origin = ScrollInputFinder.origin(of: event, deviceEvent)
             let isCoasting = event.getIntegerValueField(.scrollWheelEventMomentumPhase) != 0
             if isCoasting, let flips = swipes.flips(forCoastingFrom: origin) {
-                ScrollEventEditor.flip(flips, event, deviceEvent)
+                if ScrollEventEditor.flip(flips, event, deviceEvent) { tally.add(names[origin] ?? "an unidentified device") }
                 return
             }
 
@@ -90,8 +105,12 @@ final class ScrollTap {
             let rule = rules.rule(for: source ?? .unidentified(isNotched: isNotched))
             let flips = rule.flips(isNatural: NSEvent(cgEvent: event)?.isDirectionInvertedFromDevice ?? false)
             if !isNotched { swipes.remember(flips, for: origin) }
-            if isNotched { ScrollEventEditor.setStep(rule, event) }
-            ScrollEventEditor.flip(flips, event, deviceEvent)
+            let name = source?.name ?? "an unidentified device"
+            if names.count > 100 { names = [:] }
+            names[origin] = name
+            let hasNewStep = isNotched && ScrollEventEditor.setStep(rule, event)
+            let isFlipped = ScrollEventEditor.flip(flips, event, deviceEvent)
+            if hasNewStep || isFlipped { tally.add(name) }
         }
     }
 }

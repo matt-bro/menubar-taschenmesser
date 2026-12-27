@@ -8,25 +8,25 @@ struct SettingsView: View {
     @Bindable var settings: AppSettings
     let hotKeys: HotKeyCenter
     static let size = CGSize(width: 520, height: 560)
-    @State private var tab: Tool?
 
     var body: some View {
-        TabView(selection: $tab) {
-            Tab("General", systemImage: "gearshape", value: Tool?.none) { GeneralSettings(settings: settings) }
+        TabView(selection: $settings.page) {
+            Tab("General", systemImage: "gearshape", value: SettingsPage.general) { GeneralSettings(settings: settings) }
             if settings.tools.contains(.scrolling) {
-                Tab(Tool.scrolling.title, systemImage: "computermouse", value: Tool?.some(.scrolling)) { ScrollSettings(settings: settings) }
+                Tab(Tool.scrolling.title, systemImage: Tool.scrolling.symbol, value: SettingsPage.tool(.scrolling)) { ScrollSettings(settings: settings) }
             }
             if settings.tools.contains(.clipboard) {
-                Tab(Tool.clipboard.title, systemImage: "clipboard", value: Tool?.some(.clipboard)) {
+                Tab(Tool.clipboard.title, systemImage: Tool.clipboard.symbol, value: SettingsPage.tool(.clipboard)) {
                     ClipboardSettings(settings: settings, hotKeys: hotKeys)
                 }
             }
             if settings.tools.contains(.windows) {
-                Tab(Tool.windows.title, systemImage: "macwindow", value: Tool?.some(.windows)) { windows }
+                Tab(Tool.windows.title, systemImage: Tool.windows.symbol, value: SettingsPage.tool(.windows)) { windows }
             }
             if settings.tools.contains(.awake) {
-                Tab(Tool.awake.title, systemImage: "cup.and.saucer", value: Tool?.some(.awake)) { awake }
+                Tab(Tool.awake.title, systemImage: Tool.awake.symbol, value: SettingsPage.tool(.awake)) { awake }
             }
+            Tab("Activity", systemImage: "list.bullet.rectangle", value: SettingsPage.activity) { ActivityView(settings: settings) }
         }
         .id(settings.tools)
         .formStyle(.grouped)
@@ -107,7 +107,7 @@ private struct ScrollSettings: View {
     }
 
     private var emptyNote: String {
-        if !settings.isTrusted { return "Allow Accessibility under General first. Then every device and program that scrolls appears here." }
+        if !settings.isTrusted { return "Allow \(Permissions.controlName) under General first. Then every device and program that scrolls appears here." }
         if !settings.scrollEnabled { return "Turn on the switch above. Then every device and program that scrolls appears here." }
         return "Nothing has scrolled yet. Scroll with each mouse and trackpad to add it to this list."
     }
@@ -218,11 +218,11 @@ private struct GeneralSettings: View {
                 Footnote("A tool that is off is not loaded. Its settings, and any stored clipboard history, are kept.")
             }
             Section {
-                LabeledContent("Accessibility") {
+                LabeledContent(Permissions.controlName) {
                     if settings.isTrusted {
                         Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                     } else if settings.needsAccessibility {
-                        Button("Allow…") { Permissions.askForAccessibility() }
+                        Button("Allow…") { Permissions.askForControl() }
                     } else {
                         Text("Not needed")
                     }
@@ -237,20 +237,24 @@ private struct GeneralSettings: View {
 
     private static func summary(of tool: Tool) -> String {
         switch tool {
-        case .scrolling: return "Direction and wheel step for each device. Needs Accessibility."
-        case .clipboard: return "Searchable history. Needs Accessibility only to paste for you."
-        case .windows: return "Shortcuts and snapping. Needs Accessibility."
+        case .scrolling: return "Direction and wheel step for each device. Needs the permission below."
+        case .clipboard: return "Searchable history. Needs the permission below only to paste for you."
+        case .windows: return "Shortcuts and snapping. Needs the permission below."
         case .awake: return "Stops your Mac from sleeping. Needs no permission."
         }
     }
 
     private var permissionNote: String {
         if settings.needsAccessibility {
-            return settings.isTrusted ? "Lets Taschenmesser change scrolling, move windows and paste."
-                : "Scrolling and Windows do nothing until this is allowed."
+            if settings.isTrusted { return "Lets Taschenmesser change scrolling, move windows and paste." }
+            let place = "System Settings › Privacy & Security › \(Permissions.controlName)"
+            if settings.isPartlyTrusted {
+                return "Allowed for some apps only. Scrolling and Windows need all of them: remove Taschenmesser under \(place), then add it again and choose Override System Protections."
+            }
+            return "Scrolling and Windows do nothing until this is allowed. Under \(place), click +, choose Taschenmesser, then Override System Protections. This lets it control your whole Mac."
         }
         if settings.isTrusted {
-            return "No tool that is on depends on this. You can take it away under System Settings › Privacy & Security › Accessibility. Clipboard then only copies, and you paste yourself."
+            return "No tool that is on depends on this. You can take it away under System Settings › Privacy & Security › \(Permissions.controlName). Clipboard then only copies, and you paste yourself."
         }
         return "No tool that is on depends on this."
     }

@@ -3,14 +3,23 @@ import Foundation
 import Observation
 import TaschenmesserCore
 
+enum SettingsPage: Hashable {
+    case general, activity
+    case tool(Tool)
+}
+
 @Observable
 final class AppSettings {
     private let defaults = UserDefaults.standard
     @ObservationIgnored var onChange: () -> Void = {}
 
+    @ObservationIgnored var onShowActivity: () -> Void = {}
+
+    var page = SettingsPage.general
     private(set) var tools: Set<Tool>
 
-    var isTrusted = AXIsProcessTrusted()
+    var isTrusted = Permissions.controlsEveryApp
+    var isPartlyTrusted = Permissions.controlsOnlySomeApps
 
     var scrollCatalog: ScrollCatalog { didSet { save("scroll.catalog", try? JSONEncoder().encode(scrollCatalog)) } }
     private(set) var lastScrolled: String?
@@ -26,6 +35,8 @@ final class AppSettings {
     var awakeOnLaunch: Bool { didSet { save("awake.onLaunch", awakeOnLaunch) } }
     var allowDisplaySleep: Bool { didSet { save("awake.allowDisplaySleep", allowDisplaySleep) } }
     var batteryThreshold: Int { didSet { save("awake.batteryThreshold", batteryThreshold) } }
+
+    var activityOnDisk: Bool { didSet { save("activity.onDisk", activityOnDisk) } }
 
     private var customShortcuts: [String: Shortcut?] {
         didSet { save("shortcuts", try? JSONEncoder().encode(customShortcuts)) }
@@ -48,6 +59,7 @@ final class AppSettings {
         awakeOnLaunch = bool("awake.onLaunch", false)
         allowDisplaySleep = bool("awake.allowDisplaySleep", false)
         batteryThreshold = int("awake.batteryThreshold", 0)
+        activityOnDisk = bool("activity.onDisk", false)
         customShortcuts = stored.data(forKey: "shortcuts")
             .flatMap { try? JSONDecoder().decode([String: Shortcut?].self, from: $0) } ?? [:]
     }

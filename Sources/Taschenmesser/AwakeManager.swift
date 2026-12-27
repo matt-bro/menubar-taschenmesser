@@ -1,6 +1,7 @@
 import AppKit
 import IOKit.ps
 import IOKit.pwr_mgt
+import TaschenmesserCore
 
 final class AwakeManager {
     var onChange: () -> Void = {}
@@ -20,6 +21,8 @@ final class AwakeManager {
     func start(for duration: TimeInterval?) {
         endDate = duration.map { Date().addingTimeInterval($0) }
         isActive = createAssertion()
+        let end = endDate.map { " until " + $0.formatted(date: .omitted, time: .shortened) } ?? ""
+        note(isActive ? "Started keeping the Mac awake" + end : "Could not keep the Mac awake")
         timer?.invalidate()
         let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.check() }
@@ -30,7 +33,10 @@ final class AwakeManager {
         onChange()
     }
 
-    func stop() {
+    private func note(_ text: String) { ActivityLog.shared.note(text, tool: .awake) }
+
+    func stop(because reason: String? = nil) {
+        if isActive { note("Stopped keeping the Mac awake" + (reason.map { ": " + $0 } ?? "")) }
         timer?.invalidate()
         timer = nil
         releaseAssertion()
@@ -40,8 +46,8 @@ final class AwakeManager {
     }
 
     private func check() {
-        if let endDate, endDate <= Date() { return stop() }
-        if batteryThreshold > 0, let level = Self.batteryLevelWhenUnplugged(), level < batteryThreshold { stop() }
+        if let endDate, endDate <= Date() { return stop(because: "the time is up") }
+        if batteryThreshold > 0, let level = Self.batteryLevelWhenUnplugged(), level < batteryThreshold { stop(because: "battery below \(batteryThreshold)%") }
     }
 
     @discardableResult

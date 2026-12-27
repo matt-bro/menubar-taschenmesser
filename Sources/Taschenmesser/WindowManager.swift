@@ -150,7 +150,7 @@ final class WindowManager {
         case .restore:
             guard let previous else { return NSSound.beep() }
             placements[window] = nil
-            move(window, to: previous.original, screen: screen)
+            note(action, window, from: current, to: move(window, to: previous.original, screen: screen))
             return
         case .nextDisplay, .previousDisplay:
             guard displays.count > 1 else { return NSSound.beep() }
@@ -167,8 +167,15 @@ final class WindowManager {
         }
 
         placement.applied = move(window, to: target, screen: screen)
+        note(action, window, from: current, to: placement.applied)
         if placements.count > 200 { placements.removeAll() }
         placements[window] = placement
+    }
+
+    private func note(_ action: WindowAction, _ window: AXWindow, from old: CGRect, to new: CGRect) {
+        let app = ActivityLog.appName(window.pid)
+        ActivityLog.shared.note(WindowGeometry.isSame(old, new) ? "Left a window of \(app) where it was: \(action.title)"
+                                    : "Moved a window of \(app): \(action.title)", tool: .windows)
     }
 
     func restoreSizeWhileDragging(_ window: AXWindow, tiledFrame: CGRect, pointer: CGPoint) -> CGRect? {
@@ -180,6 +187,7 @@ final class WindowManager {
                 window.setPosition(CGPoint(x: pointer.x - frame.width / 2, y: frame.minY))
             }
         }
+        ActivityLog.shared.note("Gave a dragged window of \(ActivityLog.appName(window.pid)) its old size back", tool: .windows)
         return placement.original
     }
 

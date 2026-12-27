@@ -21,7 +21,7 @@ if security find-certificate -c "$IDENTITY" >/dev/null 2>&1; then
     codesign --force --options runtime --sign "$IDENTITY" "$APP"
 else
     codesign --force --options runtime --sign - "$APP"
-    echo "Note: signed without a certificate, so macOS will ask for the Accessibility permission"
+    echo "Note: signed without a certificate, so macOS will ask for its permission"
     echo "again after every rebuild. Run ./make-signing-cert.sh once to avoid that."
 fi
 codesign --verify --strict "$APP"

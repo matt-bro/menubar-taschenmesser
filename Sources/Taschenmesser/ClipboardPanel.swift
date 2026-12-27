@@ -84,7 +84,7 @@ final class ClipboardPanel: NSPanel, NSWindowDelegate {
             choose(clip, paste: modifiers.contains(.option) ? !pasteOnReturn : nil, plainText: modifiers.contains(.shift))
         case (51, .option):
             if let clip = model.selected {
-                manager.history.delete(clip.id)
+                manager.delete(clip)
                 model.reload()
             }
         case (_, .option) where event.charactersIgnoringModifiers?.lowercased() == "p":

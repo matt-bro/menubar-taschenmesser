@@ -40,12 +40,16 @@ final class ClipboardManager {
     private func poll() {
         guard pasteboard.changeCount != lastChange else { return }
         lastChange = pasteboard.changeCount
-        guard let items = pasteboard.pasteboardItems else { return }
+        guard let items = pasteboard.pasteboardItems else { return note("Could not read a copy") }
         guard PasteboardTypes.mayRecord((pasteboard.types ?? []).map(\.rawValue)),
-              items.allSatisfy({ PasteboardTypes.mayRecord($0.types.map(\.rawValue)) }) else { return }
+              items.allSatisfy({ PasteboardTypes.mayRecord($0.types.map(\.rawValue)) }) else {
+            return note("Skipped a copy marked as confidential or temporary")
+        }
 
         let app = NSWorkspace.shared.frontmostApplication
-        if let id = app?.bundleIdentifier, ignoredApps.contains(id) { return }
+        if let id = app?.bundleIdentifier, ignoredApps.contains(id) {
+            return note("Skipped a copy from \(app?.localizedName ?? id), which you excluded")
+        }
 
         let contents = items.map { item in
             var data: [String: Data] = [:]
@@ -55,8 +59,12 @@ final class ClipboardManager {
             }
             return data
         }
-        guard let clip = ClipItem(contents: contents, source: app?.localizedName) else { return }
+        guard let clip = ClipItem(contents: contents, source: app?.localizedName) else {
+            return note("Skipped a copy without text, image or file")
+        }
+        guard clip.byteCount <= ClipboardHistory.maxItemBytes else { return note("Skipped a copy that is too large") }
         history.add(clip)
+        note("Saved \(Self.kindName(clip)) copied in \(app?.localizedName ?? "an unknown app")")
         onChange()
     }
 
@@ -73,18 +81,42 @@ final class ClipboardManager {
         }
         lastChange = pasteboard.changeCount
         history.touch(clip.id)
+        note("Put \(Self.kindName(clip)) from the history on the clipboard" + (plainText ? " as plain text" : ""))
         onChange()
     }
 
+    func delete(_ clip: ClipItem) {
+        history.delete(clip.id)
+        note("Deleted \(Self.kindName(clip)) from the history")
+    }
+
+    func clear() {
+        history.clear()
+        note("Cleared the history, except pinned entries")
+    }
+
+    private func note(_ text: String) { ActivityLog.shared.note(text, tool: .clipboard) }
+
+    private static func kindName(_ clip: ClipItem) -> String {
+        switch clip.kind {
+        case .text: return "text"
+        case .image: return "an image"
+        case .files: return "files"
+        }
+    }
+
     func pressPaste() {
-        guard AXIsProcessTrusted() else { return Permissions.askForAccessibility() }
+        guard AXIsProcessTrusted() else { return Permissions.askForControl() }
         cancelPaste()
         pendingPaste = Task {
             try await Task.sleep(for: .milliseconds(100))
             let modifiers: CGEventFlags = [.maskCommand, .maskAlternate, .maskShift, .maskControl]
             let limit = ContinuousClock.now + .seconds(2)
             while !CGEventSource.flagsState(.hidSystemState).isDisjoint(with: modifiers) {
-                guard ContinuousClock.now < limit else { return NSSound.beep() }
+                guard ContinuousClock.now < limit else {
+                    note("Did not press ⌘V, because other keys were held down")
+                    return NSSound.beep()
+                }
                 try await Task.sleep(for: .milliseconds(20))
             }
             let key = KeyboardLayout.keyCode(for: "v") ?? UInt16(kVK_ANSI_V)
@@ -95,6 +127,7 @@ final class ClipboardManager {
                 event.flags = .maskCommand
                 event.post(tap: .cgSessionEventTap)
             }
+            note("Pressed ⌘V in \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "an unknown app")")
         }
     }
 

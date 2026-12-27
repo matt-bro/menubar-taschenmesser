@@ -327,6 +327,7 @@ press(8, [.maskCommand, .maskShift])
 check("the clipboard history still opens", wait { panelIsVisible() })
 press(53); wait { !panelIsVisible() }
 check("Settings shows only the loaded tool", openSettings() && settingsTab("Clipboard") != nil && settingsTab("Windows") == nil && settingsTab("Scrolling") == nil)
+check("Settings has the activity list", settingsTab("Activity") != nil)
 pause(0.5); screenshot("settings-tools-off")
 
 func settingsSwitch(after title: String) -> AXUIElement? {

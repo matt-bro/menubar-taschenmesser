@@ -3,9 +3,27 @@ import TaschenmesserCore
 import SwiftUI
 
 enum Permissions {
-    static func askForAccessibility() {
-        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
+    static var controlName: String {
+        if #available(macOS 27.3, *) { return "System & App Protection Override" }
+        return "Device Control and Data Access"
+    }
+
+    static var controlsEveryApp: Bool {
+        AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionTargetBundleIdentifier": "*"] as CFDictionary)
+    }
+
+    static var controlsOnlySomeApps: Bool { AXIsProcessTrusted() && !controlsEveryApp }
+
+    static var summary: String {
+        controlsEveryApp ? "may control all apps" : controlsOnlySomeApps ? "may control some apps" : "may not control other apps"
+    }
+
+    static func askForControl() {
+        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+        guard !controlsEveryApp,
+              let page = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else { return }
+        NSWorkspace.shared.open(page)
+        ActivityLog.shared.note("Opened System Settings to ask for the permission")
     }
 }
 
@@ -17,6 +35,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var windows: WindowManager?
     private var awake: AwakeManager?
     private var statusItem: NSStatusItem!
+    private let activity = ActivityLog.shared
+    private var lastScrollNote = Date()
+    private var notedTools: Set<Tool>?
+    private var notedScrolling: Bool?
     private lazy var settingsScene = NSHostingSceneRepresentation { [settings, hotKeys] in
         Settings { SettingsView(settings: settings, hotKeys: hotKeys) }
     }
@@ -31,7 +53,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
 
         hotKeys.onPress = { [weak self] in self?.run($0) }
+        settings.onShowActivity = { [weak self] in self?.noteScrolling() }
         settings.onChange = { [weak self] in self?.applySettings() }
+        activity.note("Taschenmesser started. It \(Permissions.summary)")
         applySettings()
         if settings.awakeOnLaunch { awake?.start(for: nil) }
 
@@ -40,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if !settings.isTrusted { showSettings() }
         }
         let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.checkPermission() }
+            MainActor.assumeIsolated { self?.checkRegularly() }
         }
         timer.tolerance = 1
         RunLoop.main.add(timer, forMode: .common)
@@ -51,14 +75,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return false
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        noteScrolling()
+        awake?.stop(because: "Taschenmesser quits")
+        activity.note("Taschenmesser quit")
+    }
+
+    private func noteScrolling() {
+        lastScrollNote = Date()
+        scroll?.noteActivity()
+    }
+
+    private func checkRegularly() {
+        if Date().timeIntervalSince(lastScrollNote) >= 300 { noteScrolling() }
+        checkPermission()
+    }
+
     private func checkPermission() {
-        let trusted = AXIsProcessTrusted()
+        let partly = Permissions.controlsOnlySomeApps
+        let trusted = Permissions.controlsEveryApp
+        if partly != settings.isPartlyTrusted || trusted != settings.isTrusted {
+            activity.note("The permission changed. Taschenmesser \(Permissions.summary)")
+        }
+        if partly != settings.isPartlyTrusted { settings.isPartlyTrusted = partly }
         guard trusted != settings.isTrusted else { return }
         settings.isTrusted = trusted
         applySettings()
     }
 
+    private func noteSwitches() {
+        if let notedTools {
+            for tool in Tool.allCases where notedTools.contains(tool) != settings.tools.contains(tool) {
+                activity.note("\(tool.title) was turned " + (settings.tools.contains(tool) ? "on" : "off"), tool: tool)
+            }
+        }
+        if let notedScrolling, notedScrolling != settings.scrollEnabled {
+            activity.note("Adjusting scrolling was turned " + (settings.scrollEnabled ? "on" : "off"), tool: .scrolling)
+        }
+        notedTools = settings.tools
+        notedScrolling = settings.scrollEnabled
+    }
+
     private func applySettings() {
+        activity.setFile(settings.activityOnDisk ? ActivityLog.storedFile : nil)
+        if !settings.activityOnDisk { ActivityLog.erase(ActivityLog.storedFile) }
+        noteSwitches()
         applyScrolling()
         applyClipboard()
         applyWindows()
@@ -74,6 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func applyScrolling() {
         guard settings.tools.contains(.scrolling) else {
             scroll?.apply(isActive: false, rules: [:])
+            noteScrolling()
             scroll = nil
             return
         }
@@ -135,7 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .showClipboard: clipboard?.panel.toggle()
         case .toggleAwake: awake?.toggle()
         case .window(let action):
-            if settings.isTrusted { windows?.performOnFocusedWindow(action) } else { Permissions.askForAccessibility() }
+            if settings.isTrusted { windows?.performOnFocusedWindow(action) } else { Permissions.askForControl() }
         }
     }
 
@@ -159,7 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func makeMenu() -> NSMenu {
         let menu = NSMenu()
         if !settings.isTrusted, settings.needsAccessibility {
-            menu.add("Allow Accessibility Access…", symbol: "exclamationmark.triangle") { Permissions.askForAccessibility() }
+            menu.add("Allow \(Permissions.controlName)…", symbol: "exclamationmark.triangle") { Permissions.askForControl() }
             menu.addItem(.separator())
         }
 
@@ -199,6 +261,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(.separator())
         }
 
+        menu.add("Activity…", symbol: "list.bullet.rectangle") { [weak self] in
+            self?.settings.page = .activity
+            self?.showSettings()
+        }
         menu.add("Settings…", symbol: "gearshape") { [weak self] in self?.showSettings() }
         menu.add("Quit Taschenmesser") { NSApp.terminate(nil) }
         return menu
@@ -216,7 +282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.addButton(withTitle: "Clear")
         alert.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)
-        if alert.runModal() == .alertFirstButtonReturn { clipboard?.manager.history.clear() }
+        if alert.runModal() == .alertFirstButtonReturn { clipboard?.manager.clear() }
     }
 
     private func showSettings() {
