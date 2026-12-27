@@ -9,6 +9,8 @@ Taschenmesser (German for pocketknife) is one menu bar app for macOS with four t
 | Windows | Shortcuts, and snapping by dragging to a screen edge |
 | Keep Awake | Keeps the Mac awake until you turn it off, for a set time, or until the battery runs low |
 
+![Scrolling settings and clipboard history, half in light mode and half in dark mode](docs/screenshot.png)
+
 ## Inspiration
 
 I used four separate apps for this before, and they inspired this one:
